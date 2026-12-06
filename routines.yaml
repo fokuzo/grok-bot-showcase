@@ -1,0 +1,345 @@
+# Generic routine patterns for the eight-bot household.
+# Snapshot date: 2026-11-30, timezone Europe/Warsaw.
+# Prompts are reconstructions of the *pattern*, not verbatim production text
+# (prompt_verbatim: false). Personal locations, product names, ticketed events,
+# itineraries, account handles, hostnames, and secret values have been removed.
+# Webhook credentials, if any, live only in private operator config. This file
+# never includes a secret name or value.
+#
+# Conventions:
+#   timing.mode: exact | flexible | event
+#   delivery: app_chat = result in that bot's chat with the owner
+#   status: active | paused | retired | pending-decision | pattern
+#   Global rule: a clock time the owner gives is the DELIVERY deadline
+#   -> start 20-30 minutes earlier, lateMinutes 0.
+
+timezone_default: Europe/Warsaw
+
+routines:
+  # ---------------- BOSSU ----------------
+  - name: public-queue-silent-alarm
+    owner: bossu
+    trigger: webhook
+    trigger_details: >-
+      A small stdlib Python watcher on the shared bot machine polls a public
+      queue API on a short interval during office hours. When a configured
+      threshold is crossed it sends a single POST to this routine's webhook.
+      Authentication uses a secret stored only in the operator's private
+      environment, not in this repo. If a datacenter IP is blocked by a bot
+      challenge, run the watcher on a machine that is not in a datacenter.
+    schedule_cron: ""
+    timing: {mode: event}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      On a watcher event: send the owner one short message that the watched
+      queue dropped below the configured threshold (include the count and time)
+      and a link to the public board. Do not spam; send the next alert only
+      after the queue has risen again.
+    status: pending-decision
+    notes: >-
+      Example of a webhook silent alarm. Recreate in Hermes only if the use
+      case is still live. Prefer a webhook route over a polling LLM cron.
+
+  - name: utility-outage-watcher
+    owner: bossu
+    trigger: schedule
+    schedule_cron: "0 18 * * *"
+    schedule_text: "daily, around 18:00"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Check official utility bulletins (water and electricity operators, plus
+      a local news source) for planned or emergency outages. Speak ONLY when
+      a bulletin names the owner's configured street or the whole configured
+      town with no street list. Street and town live in private config, not
+      in this file. Report what, when, hours, and a link. Each bulletin is
+      reported once (remember already-sent items). If nothing is new, stay
+      silent.
+    status: active
+    notes: >-
+      Silent alarm. In Hermes this is an ideal script-only cron (no LLM)
+      with a model called only on a hit.
+
+  - name: one-shot-event-reminders
+    owner: bossu
+    trigger: schedule
+    schedule_text: "one-shot, exact time, typically 30 minutes before a signup or sale window"
+    timezone: Europe/Warsaw
+    timing: {mode: exact}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Remind the owner, at the agreed time, about a signup or sale window
+      the owner asked to be reminded of. Include a direct link. Do not invent
+      event names or URLs.
+    status: pattern
+    notes: >-
+      Use one-shot crons (or a reminder tool) per event. Delete after the date.
+      Concrete event names and ticket plans are omitted from this snapshot.
+
+  - name: weekly-household-reminder
+    owner: bossu
+    trigger: schedule
+    schedule_cron: "0 10 * * 0"
+    schedule_text: "weekly, Sunday around 10:00"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Send a short reminder for a recurring household maintenance task the
+      owner configured. If the owner already confirmed it is done this week,
+      stay silent.
+    status: active
+
+  # ---------------- TRIPSTER ----------------
+  - name: one-shot-trip-reminder
+    owner: tripster
+    trigger: schedule
+    schedule_text: "one-shot, exact time, 30 minutes before a booking or document window"
+    timezone: Europe/Warsaw
+    timing: {mode: exact}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Remind the owner about a trip-related signup, lottery, or document
+      window. Always include a direct link. Do not include itineraries or
+      personal travel dates in a public prompt; read those from private
+      notes if needed.
+    status: pattern
+    notes: "Concrete destinations and dates are omitted from this snapshot."
+
+  - name: booking-widget-availability-watcher
+    owner: tripster
+    trigger: schedule
+    schedule_cron: "0 10 */3 * *"
+    schedule_text: "every 3 days around 10:00 (cron */3 is an approximation)"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Open a configured booking page whose calendar is rendered by a
+      JavaScript widget (needs a real browser, not fetch). Speak only when
+      the watched month or slot becomes bookable, with a link; then end
+      the routine.
+    status: active
+    notes: "Hermes: browser plugin or a Playwright script."
+
+  # ---------------- DEALIE ----------------
+  - name: watched-product-availability
+    owner: dealie
+    trigger: schedule
+    schedule_cron: "0 10 * * 1"
+    schedule_text: "weekly, Monday around 10:00, until a configured end date"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Check official and community sources for a product the owner asked to
+      watch. Speak only when availability, shipping, or a real price change
+      is new. When the item is in ordinary retail or no longer wanted,
+      disable the watch and update the living watch-list note. Never invent
+      prices; only quote a page opened in this turn.
+    status: active
+    notes: "Product names and prices are omitted from this snapshot."
+
+  # ---------------- OPSIE ----------------
+  - name: vps-health-watch
+    owner: opsie
+    trigger: schedule
+    schedule_cron: "7 */2 * * *"
+    schedule_text: "every 2 hours, around minute 07, around the clock"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Over the private overlay, as the least-privilege service user
+      (read-mostly), check: disk, RAM and OOM, CPU pressure, failed
+      systemd units, whether expected timers and backups ran, local health
+      endpoints, external HTTPS for configured vhosts (the list lives in
+      private config), vault backup freshness (HEAD vs origin/main within
+      a configured window), and task-runner status files. Speak only on a
+      new problem or when a known one is fixed. The same alert at most
+      once per 12 hours. Ignore a single known-benign worker race at startup.
+    status: active
+    notes: >-
+      A cheaper replacement is a no-LLM script every 15 minutes plus a
+      webhook into this routine on failure, and a dead-man cron. In Hermes
+      that is cron --no-agent plus a webhook route.
+
+  - name: weekly-vault-hygiene
+    owner: opsie
+    trigger: schedule
+    schedule_cron: "0 9 * * 1"
+    schedule_text: "Mondays around 09:00"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Check the knowledge vault: whether the timer's push succeeded and when
+      the last commit was, who wrote this week, frontmatter and house style,
+      duplicates, notes with last_verified older than 90 days, and a secret
+      scan. Speak only when something is wrong; speak immediately if a secret
+      might have leaked.
+    status: active
+
+  # ---------------- STOCKY ----------------
+  - name: experiment-milestone-reminders
+    owner: stocky
+    trigger: schedule
+    schedule_text: "exact time on a short, owner-approved list of dates"
+    timezone: Europe/Warsaw
+    timing: {mode: exact}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      On a listed date, send a short reminder with one sentence of context
+      for that milestone. If today is not on the list, send nothing. Keep
+      the list in private config and trim it when an experiment is retired.
+      Do not include positions, amounts, or broker details in the reminder.
+    status: pattern
+    notes: >-
+      Prefer a short list of still-live dates over a year-long calendar of
+      retired experiments. One-shot crons are safer than a yearly match.
+
+  - name: check-task-runner-status
+    owner: stocky
+    trigger: schedule
+    schedule_text: "one-shot, created ad hoc about 25 minutes after a task starts; shift by 10 minutes if still running"
+    timezone: Europe/Warsaw
+    timing: {mode: exact}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Poll the sandboxed task runner. On success: draft PR link, diff
+      summary, CI tests check, risk notes, and either a line telling the
+      owner to type stamp #N in the ops bot's chat, or "merge manually on
+      GitHub" if protected paths changed. On failure or timeout: the reason
+      from the log. Never merge.
+    status: pattern
+    notes: "In Hermes, a completion webhook from the task runner is better than polling."
+
+  # ---------------- PAPERBOY ----------------
+  - name: morning-briefing
+    owner: paperboy
+    trigger: schedule
+    schedule_cron: "30 6 * * *"
+    schedule_text: "daily, start window 06:15–06:30, lateMinutes 0 — in the owner's chat before 07:00"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible, earlyMinutes: 15, lateMinutes: 0}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Morning briefing in Polish, each item with a link, no preamble:
+      weather for the configured town; official severe-weather warnings
+      filtered by a configured region code (the code lives in private
+      config; if the API has no matching entry, say there are no warnings;
+      if the API is down, omit the line instead of apologizing daily);
+      configured commute-road disruptions; official central-bank FX mid
+      rates for a small currency set; up to 4 AI/IT stories from the last
+      day and up to 3 other tech/gaming stories with no overlap. Discover
+      topics via aggregators, but link only a primary source (company blog,
+      release notes, or a major outlet). No source — skip the item. Never
+      link the aggregator. One pass over aggregators, one source check per
+      story.
+    status: active
+
+  - name: tcg-meta-watcher
+    owner: paperboy
+    trigger: schedule
+    schedule_cron: "0 9 * * 1"
+    schedule_text: "Mondays around 09:00"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Weekly digest of the configured TCG format from official and
+      tournament-result sources: meta shifts, deck results (highlight a
+      configured favorite deck if any), bans, new sets, and a comparison
+      with last week taken from the living vault note, not from memory.
+      If nothing changed, three lines. Update the living note only on a
+      real change.
+    status: active
+
+  # ---------------- TEACHY ----------------
+  - name: daily-lesson
+    owner: teachy
+    trigger: schedule
+    schedule_cron: "30 7 * * *"
+    schedule_text: "daily around 07:30 — the lesson should arrive before 08:00"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible, earlyMinutes: 5, lateMinutes: 5}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      One concrete fact with a link to a primary source, plus 3 questions
+      (2 about today, 1 spaced-repetition item on a 1/3/7/21-day schedule,
+      oldest overdue first). Rotation: AI, IT architecture, Python, weekly
+      recap. About once a week, a 10-minute mini exercise instead of the
+      quiz, and about once a week a lesson drawn from the owner's day-to-day
+      agent work. Mandatory checklist before send: every question is
+      solvable from the lesson, expected answers are stated, new syntax is
+      explained in one sentence first.
+    status: active
+
+  - name: evening-workshop
+    owner: teachy
+    trigger: schedule
+    schedule_cron: "0 19 * * 2,6"
+    schedule_text: "Tuesdays and Saturdays around 19:00"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      A 30–45 minute Python exercise for the current step of the learning
+      path. Ship working code with one knob at the top of the file, 2–3
+      "change this and say what happened" tasks, and an expected result.
+      Same send checklist as the daily lesson. Advance only after the owner
+      completes the step; if they skip a week, do not nag.
+    status: active
+
+  # ---------------- DR EGGBOT ----------------
+  - name: transcript-healthcheck
+    owner: dr-eggbot
+    trigger: schedule
+    schedule_cron: "44 8 * * 1"
+    schedule_text: "Mondays around 08:44"
+    timezone: Europe/Warsaw
+    timing: {mode: flexible, earlyMinutes: 15, lateMinutes: 15}
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      The cron only wakes the designer bot. Review of the other bots'
+      recent chats happens in the interactive thread (a Grok Bot routine
+      cannot read another bot's transcripts). Look for friction, propose
+      profile or skill fixes, and speak only when there is a concrete
+      suggestion.
+    status: active
+
+  - name: routine-healthcheck
+    owner: dr-eggbot
+    trigger: schedule
+    schedule_cron: "49 8 * * 1"
+    schedule_text: "Mondays around 08:49"
+    timezone: Europe/Warsaw
+    delivery: app_chat
+    prompt_verbatim: false
+    prompt: >-
+      Look for routines that waste model budget and propose cheaper
+      settings. Speak only with a concrete suggestion.
+    status: paused
+    notes: "Status was uncertain in the source snapshot; treat as paused until confirmed."
+
+# Automations *outside* Grok Bot, on the VPS — see vps-services.md:
+#   - hourly vault commit-and-push timer (only when the tree changed)
+#   - systemd timers for the paper-trading tracker and backups (mostly no LLM)
+#   - optional messenger forwarders for tracker events
